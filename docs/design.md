@@ -91,20 +91,76 @@ They need more read-only permissions than the README's access table lists: Admin
 - **Flaky gates.** Reruns per merged pull request, and checks that passed only on a rerun.
 - **Ignored updates.** Dependabot pull requests left open past a set age, and dependency alerts left open.
 
-### Other CI services (later)
-
-- **GitLab:** "pipelines must succeed" (`only_allow_merge_if_pipeline_succeeds`), merges allowed on skipped pipelines, force pushes on protected branches (`allow_force_push`), code owner approval, approval rules, and protected or masked CI variables.
-- **CircleCI:** building fork pull requests together with "pass secrets to builds from forked pull requests", which makes every project secret readable by any fork pull request.
-- **Azure DevOps:** build validation branch policies.
-- Required checks reported by these services on GitHub are matched like any other check. Their own settings need their own token.
-
 ### Verdicts for settings (**to review**)
 
 Most of these fit the four verdicts as a claim each ("only reviewed code merges", "a release is built by CI"). A few are openings rather than missing gates: secrets passed to fork pull requests, self-hosted runners on a public repository, Actions approving pull requests. Proposal: a fifth verdict, **exposed**, for a setting that lets untrusted code reach secrets, machines or approvals.
 
 ### First version
 
-The merge gates, the Actions settings and the security features are single API reads and come first. Releases and the history checks need more calls per run and follow. Other CI services come last.
+The merge gates, the Actions settings and the security features are single API reads and come first. Releases and the history checks need more calls per run and follow. Other services follow the order above.
+
+## Beyond GitHub Actions (proposed, **to review**)
+
+### Two kinds of service
+
+- **Code hosts** hold the merge gates: GitHub, GitLab, Forgejo and Gitea (Codeberg), Bitbucket Cloud, Azure Repos.
+- **CI services** run the jobs: GitHub Actions, GitLab CI, Forgejo Actions, Bitbucket Pipelines, Azure Pipelines, CircleCI, Buildkite, Jenkins, Travis CI, AppVeyor, Cirrus CI.
+
+Most CI services report a status or check to the code host. So for every CI service, emptywatch can judge from the code host alone, with no CI token: is its check required, is the source pinned, did merges respect it, and does it still report at all. That is the first level, and it covers every service at once. The second level reads a CI service's own settings and history, with that service's read-only token, for what the code host can't show.
+
+### Which services first
+
+emptyproof's 489-project corpus (all hosted on GitHub, so biased towards it) has these CI files:
+
+| Service | Projects |
+| --- | --- |
+| GitHub Actions | 444 |
+| pre-commit configuration (pre-commit.ci or a workflow runs it) | 56 |
+| Read the Docs | 31 |
+| Travis CI | 21 |
+| CircleCI | 15 |
+| AppVeyor | 11 |
+| GitLab CI | 10 |
+| Azure Pipelines | 7 |
+| Bazel CI (Buildkite) | 5 |
+| Jenkins | 4 |
+| Buildkite, sourcehut | 2 each |
+| Cirrus CI, Cloud Build | 1 each |
+
+Projects hosted on GitLab, Codeberg or Bitbucket are missing from that corpus by construction, and GitLab is the largest of them.
+
+Proposed order:
+
+1. **GitHub** as code host and Actions, plus the first level for every external CI that reports to GitHub.
+2. **GitLab** as code host and CI, the largest outside GitHub.
+3. **Forgejo and Gitea**, which are cheap to test (see Testing). Forgejo Actions mirrors GitHub's run API.
+4. **Azure DevOps, CircleCI, Buildkite, Bitbucket and Jenkins**, by demand.
+5. **Travis CI and AppVeyor**: mostly to confirm "not running" from their last build date. emptyproof already flags their configurations as defunct when they look dead.
+
+### What each service's own API adds
+
+| Service | Settings | History |
+| --- | --- | --- |
+| GitLab | "pipelines must succeed" (`only_allow_merge_if_pipeline_succeeds`), merges allowed on skipped pipelines, protected branches (`allow_force_push`, code owner approval), approval rules, protected and masked CI variables, runners | merge requests merged with a failed or missing pipeline; pipelines on the default branch |
+| Forgejo, Gitea | branch protection: `enable_status_check` and `status_check_contexts`, required approvals | Actions runs (`/actions/runs`), shaped like GitHub's |
+| Bitbucket Cloud | branch restrictions: `require_passing_builds_to_merge`, approvals, force pushes. Some merge checks the UI shows aren't in the API (unknown) | pull requests merged past failing builds; stopped builds don't block merges, a known gap |
+| Azure DevOps | branch policies: build validation, minimum reviewers | each pull request's policy evaluations (approved, rejected, not applicable) |
+| CircleCI | building fork pull requests with "pass secrets to forked pull requests" on (exposed), contexts restricted to groups | pipelines per branch; Insights reports flaky tests |
+| Buildkite | fork pull requests built (`build_pull_request_forks`), skipped builds, branch filters | builds, flaky-test analytics |
+| Jenkins | GitHub Branch Source's trust for fork pull requests (a fork's Jenkinsfile trusted, exposed) | builds per branch and pull request |
+| Travis CI | `share_encrypted_env_with_forks` and `share_ssh_keys_with_forks` (exposed), `build_pull_requests` | last build date |
+| AppVeyor, Cirrus CI | fork pull request and secret settings | last build date |
+
+Exact field names come from each service's reference documentation when its reader is built. Some found here come from secondary sources and must be checked then.
+
+### Testing
+
+Each reader is tested at four levels:
+
+1. **Recorded responses.** Real API responses, captured once and scrubbed of names and ids, are the unit tests' fixtures. This runs on every pull request, offline.
+2. **Self-hosted services in containers.** Forgejo, with its Actions runner, is light enough to start on every pull request. A setup script gives repositories known settings through the API, makes merges that break them, and checks emptywatch's verdicts. Gitea shares most of the API. Jenkins (configured as code) and GitLab CE (about 4 GB of memory) run weekly.
+3. **Canary repositories on hosted services.** The organization keeps one small public repository per hosted service: GitHub, gitlab.com, Codeberg, Bitbucket, an Azure DevOps public project, and CircleCI, Buildkite and AppVeyor connected to the GitHub canary. Each is set up with known good and bad settings. A weekly job checks them with read-only tokens kept as organization secrets, so an API change shows up as a failed job, not a wrong report.
+4. **A sweep of real projects.** A weekly run over public projects, reading only what needs no token, as emptyproof's corpus sweep does: crashes and unknowns, not verdicts.
 
 ## Not decided yet
 
